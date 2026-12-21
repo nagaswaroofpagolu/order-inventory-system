@@ -6,7 +6,11 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 public final class Inventory {
-    public record Product(int id,String name,long pricePaise,int stock) {}
+    public record Product(int id,String name,long pricePaise,int stock,String category,String supplier,int reorderPoint) {
+        public Product(int id,String name,long pricePaise,int stock){this(id,name,pricePaise,stock,"General","Unassigned",5);}
+        Product withStock(int qty){return new Product(id,name,pricePaise,qty,category,supplier,reorderPoint);}
+        Product withPriceName(String n,long price){return new Product(id,n,price,stock,category,supplier,reorderPoint);}
+    }
     public record Line(int productId,String name,int qty,long pricePaise) {}
     public record Order(int id,List<Line> items,long totalPaise,String status,String created) {
         public Order { items=List.copyOf(items); }
@@ -20,10 +24,10 @@ public final class Inventory {
         this.store=store;state=store.load();
         if(state==null){
             Map<Integer,Product> seeded=new TreeMap<>();
-            seeded.put(1,new Product(1,"Wireless keyboard",149900,18));
-            seeded.put(2,new Product(2,"USB-C hub",219900,12));
-            seeded.put(3,new Product(3,"Desk lamp",129900,8));
-            seeded.put(4,new Product(4,"Laptop stand",99900,5));
+            seeded.put(1,new Product(1,"Wireless keyboard",149900,18,"Peripherals","Demo electronics",5));
+            seeded.put(2,new Product(2,"USB-C hub",219900,12,"Accessories","Demo electronics",5));
+            seeded.put(3,new Product(3,"Desk lamp",129900,8,"Workspace","Demo home office",5));
+            seeded.put(4,new Product(4,"Laptop stand",99900,5,"Workspace","Demo home office",5));
             state=new Snapshot(seeded,new TreeMap<>(),1);store.save(state);
         }
     }
@@ -40,7 +44,7 @@ public final class Inventory {
             if(qty>p.stock())throw new IllegalArgumentException("Insufficient stock for "+p.name()+".");
             total=Math.addExact(total,Math.multiplyExact(p.pricePaise(),qty));
             lines.add(new Line(p.id(),p.name(),qty,p.pricePaise()));
-            next.products().put(p.id(),new Product(p.id(),p.name(),p.pricePaise(),p.stock()-qty));
+            next.products().put(p.id(),p.withStock(p.stock()-qty));
         }
         Order order=new Order(next.nextId(),lines,total,"PLACED",java.time.Instant.now().toString());
         next.orders().put(order.id(),order);
@@ -53,7 +57,7 @@ public final class Inventory {
         if(action.equals("CANCELLED")){
             for(Line line:order.items()){
                 Product p=next.products().get(line.productId());
-                next.products().put(p.id(),new Product(p.id(),p.name(),p.pricePaise(),Math.addExact(p.stock(),line.qty())));
+                next.products().put(p.id(),p.withStock(Math.addExact(p.stock(),line.qty())));
             }
         } else if(!action.equals("FULFILLED"))throw new IllegalArgumentException("Unsupported status.");
         next.orders().put(id,order.withStatus(action));commit(next);
@@ -62,7 +66,7 @@ public final class Inventory {
         if(qty<=0||qty>10000)throw new IllegalArgumentException("Restock must be 1–10000.");
         Snapshot next=snapshot();Product p=next.products().get(id);
         if(p==null)throw new IllegalArgumentException("Unknown product.");
-        next.products().put(id,new Product(id,p.name(),p.pricePaise(),Math.addExact(p.stock(),qty)));commit(next);
+        next.products().put(id,p.withStock(Math.addExact(p.stock(),qty)));commit(next);
     }
     public synchronized void addProduct(String name,long price,int stock) throws Exception {
         name=name.strip();
@@ -75,7 +79,15 @@ public final class Inventory {
         if(name.isEmpty()||name.length()>100||price<=0||price>100000000L)throw new IllegalArgumentException("Invalid product name or price.");
         Snapshot next=snapshot();Product p=next.products().get(id);
         if(p==null)throw new IllegalArgumentException("Unknown product.");
-        next.products().put(id,new Product(id,name,price,p.stock()));commit(next);
+        next.products().put(id,p.withPriceName(name,price));commit(next);
+    }
+    public synchronized void updateCatalog(int id,String category,String supplier,int reorderPoint) throws Exception {
+        category=category.strip();supplier=supplier.strip();
+        if(category.isEmpty()||category.length()>80||supplier.isEmpty()||supplier.length()>100||reorderPoint<0||reorderPoint>10000)
+            throw new IllegalArgumentException("Invalid category, supplier or reorder point.");
+        Snapshot next=snapshot();Product p=next.products().get(id);
+        if(p==null)throw new IllegalArgumentException("Unknown product.");
+        next.products().put(id,new Product(id,p.name(),p.pricePaise(),p.stock(),category,supplier,reorderPoint));commit(next);
     }
     public static final class FileStore implements Store {
         private final Path path;
@@ -89,7 +101,7 @@ public final class Inventory {
             int id=Integer.parseInt(rows.get(0));
             for(String row:rows.subList(1,rows.size())){
                 String[] t=row.split("\t",-1);
-                if(t[0].equals("P")){int pid=Integer.parseInt(t[1]);products.put(pid,new Product(pid,dec(t[2]),Long.parseLong(t[3]),Integer.parseInt(t[4])));}
+                if(t[0].equals("P")){int pid=Integer.parseInt(t[1]);products.put(pid,t.length>=8?new Product(pid,dec(t[2]),Long.parseLong(t[3]),Integer.parseInt(t[4]),dec(t[5]),dec(t[6]),Integer.parseInt(t[7])):new Product(pid,dec(t[2]),Long.parseLong(t[3]),Integer.parseInt(t[4])));}
                 else if(t[0].equals("O")){
                     int oid=Integer.parseInt(t[1]);List<Line> items=new ArrayList<>();
                     for(String part:t[5].split(";")){String[] a=part.split(",",-1);items.add(new Line(Integer.parseInt(a[0]),dec(a[1]),Integer.parseInt(a[2]),Long.parseLong(a[3])));}
@@ -102,7 +114,7 @@ public final class Inventory {
             Path temp=Files.createTempFile(path.getParent(),"inventory-",".tmp");
             try {
                 List<String> rows=new ArrayList<>();rows.add(""+data.nextId());
-                for(Product p:data.products().values())rows.add("P\t"+p.id()+"\t"+enc(p.name())+"\t"+p.pricePaise()+"\t"+p.stock());
+                for(Product p:data.products().values())rows.add("P\t"+p.id()+"\t"+enc(p.name())+"\t"+p.pricePaise()+"\t"+p.stock()+"\t"+enc(p.category())+"\t"+enc(p.supplier())+"\t"+p.reorderPoint());
                 for(Order o:data.orders().values()){
                     String items=o.items().stream().map(l->l.productId()+","+enc(l.name())+","+l.qty()+","+l.pricePaise()).collect(Collectors.joining(";"));
                     rows.add("O\t"+o.id()+"\t"+o.totalPaise()+"\t"+o.status()+"\t"+o.created()+"\t"+items);
@@ -128,6 +140,11 @@ public final class Inventory {
                 }
                 if(process.exitValue()!=0)throw new IOException("SQLite adapter failed: "+Files.readString(log));
             } finally {if(process.isAlive())process.destroyForcibly();}
+        }
+        public String movements() throws Exception {
+            Path temp=Files.createTempDirectory("stockpilot-movements");
+            try {Path f=temp.resolve("movements.json");run("movements",f,temp.resolve("adapter.log"));return Files.readString(f,StandardCharsets.UTF_8);}
+            finally {Files.deleteIfExists(temp.resolve("movements.json"));Files.deleteIfExists(temp.resolve("adapter.log"));Files.deleteIfExists(temp);}
         }
         public Snapshot load() throws Exception {
             Path temp=Files.createTempDirectory("stockpilot-load");

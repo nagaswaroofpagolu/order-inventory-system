@@ -122,6 +122,26 @@ class Integration(unittest.TestCase):
     def test_lock(self):
         p=subprocess.run(["java","-cp",str(ROOT/"out"),"Main",str(free_port())],cwd=ROOT,env=self.env,capture_output=True,text=True,encoding="utf-8",timeout=15)
         self.assertNotEqual(p.returncode,0);self.assertIn("already using this database",p.stderr)
+    def test_catalog_and_movements(self):
+        admin=self.login("admin")
+        staff=self.login("staff")
+        payload={"id":1,"category":"Electronics","supplier":"Sample supplier","reorderPoint":20}
+        self.assertEqual(self.call(staff,"catalog",payload)[0],403)
+        self.assertEqual(self.call(staff,"movements")[0],403)
+        self.assertEqual(self.call(admin,"movements")[0],200)
+        status,state=self.call(admin,"catalog",payload);self.assertEqual(status,200)
+        p=state["products"][0];self.assertEqual(p["category"],"Electronics");self.assertEqual(p["reorderPoint"],20)
+        self.assertEqual(self.call(admin,"catalog",{**payload,"reorderPoint":-1})[0],400)
+        self.assertEqual(self.call(admin,"restock",{"id":1,"qty":3})[0],200)
+        status,state=self.call(staff,"orders",{"1":2});self.assertEqual(status,200)
+        order=state["orders"][0]["id"];self.assertEqual(self.call(admin,"status",{"id":order,"status":"CANCELLED"})[0],200)
+        status,movements=self.call(admin,"movements");self.assertEqual(status,200)
+        self.assertEqual([m["reason"] for m in movements[:3]],["Order cancelled","Order placed","Restock"])
+        self.assertEqual([m["delta"] for m in movements[:3]],[2,-2,3])
+        self.assertEqual(movements[0]["stockAfter"],21)
+        self.stop();self.start();admin=self.login("admin");status,state=self.call(admin,"state")
+        self.assertEqual(state["products"][0]["supplier"],"Sample supplier")
+        self.assertEqual(self.call(admin,"movements")[1][0]["stockAfter"],21)
     def test_static_files(self):
         for path in ("/","/style.css","/app.js"):
             with urllib.request.urlopen(self.base+path,timeout=5) as r:self.assertEqual(r.status,200)

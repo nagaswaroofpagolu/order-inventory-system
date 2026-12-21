@@ -58,3 +58,6 @@ Single local workspace; no actual payments, shipping integration, customer accou
 ## Verification status
 
 Core unit and API integration suites passed in the development environment. Run the documented tests and verify the UI on your own machine before presenting the project. The portfolio was developed with AI assistance; this repository documents the implemented scope rather than claiming production certification.
+
+## Version 3 — Commerce Operations
+New views: overview, searchable/paginated catalog, orders, supplier groups and admin-only stock movements. Editable metadata includes category, supplier and reorder point. SQLite creates an additional stock_movements table; all deltas are written within the same transaction as the inventory snapshot. Existing databases receive default metadata via schema migration; historical events are not reconstructed. The ledger is SQLite-mode only. Export order records and CSV files; no real payments, invoices, customer authentication or supplier integrations.

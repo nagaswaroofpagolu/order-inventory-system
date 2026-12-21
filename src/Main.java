@@ -17,7 +17,7 @@ public class Main {
     }
     private static String data(Inventory.Snapshot snapshot){
         StringJoiner products=new StringJoiner(",","[","]"),orders=new StringJoiner(",","[","]");
-        for(var p:snapshot.products().values())products.add("{\"id\":"+p.id()+",\"name\":"+q(p.name())+",\"pricePaise\":"+p.pricePaise()+",\"stock\":"+p.stock()+"}");
+        for(var p:snapshot.products().values())products.add("{\"id\":"+p.id()+",\"name\":"+q(p.name())+",\"pricePaise\":"+p.pricePaise()+",\"stock\":"+p.stock()+",\"category\":"+q(p.category())+",\"supplier\":"+q(p.supplier())+",\"reorderPoint\":"+p.reorderPoint()+"}");
         for(var o:snapshot.orders().values()){
             StringJoiner lines=new StringJoiner(",","[","]");
             for(var l:o.items())lines.add("{\"id\":"+l.productId()+",\"name\":"+q(l.name())+",\"qty\":"+l.qty()+",\"pricePaise\":"+l.pricePaise()+"}");
@@ -92,6 +92,12 @@ public class Main {
                     if(session==null){json(e,401,"{\"error\":\"Sign in first.\"}");return;}
                     json(e,200,data(inventory.snapshot()));return;
                 }
+                if(method.equals("GET")&&path.equals("/api/movements")){
+                    if(session==null){json(e,401,"{\"error\":\"Sign in first.\"}");return;}
+                    if(!session.role().equals("admin")){json(e,403,"{\"error\":\"Only admin can view stock movements.\"}");return;}
+                    if(store instanceof Inventory.SqliteStore sql){json(e,200,sql.movements());return;}
+                    json(e,200,"[]");return;
+                }
                 if(method.equals("POST")&&path.startsWith("/api/")){
                     // Local-only demo, refuse cross-origin browser requests.
                     String origin=e.getRequestHeaders().getFirst("Origin");
@@ -104,7 +110,7 @@ public class Main {
                     }
                     if(path.equals("/api/logout")){auth.logout(sessionToken);cookie(e,"",0);json(e,200,"{\"role\":null}");return;}
                     if(session==null){json(e,401,"{\"error\":\"Sign in first.\"}");return;}
-                    if(Set.of("/api/products","/api/edit","/api/restock").contains(path)&&!session.role().equals("admin")){
+                    if(Set.of("/api/products","/api/edit","/api/restock","/api/catalog").contains(path)&&!session.role().equals("admin")){
                         json(e,403,"{\"error\":\"Only admin can manage inventory.\"}");return;
                     }
                     switch(path){
@@ -112,6 +118,7 @@ public class Main {
                         case "/api/status"->inventory.transition(Integer.parseInt(f.get("id")),f.get("status"));
                         case "/api/restock"->inventory.restock(Integer.parseInt(f.get("id")),Integer.parseInt(f.get("qty")));
                         case "/api/edit"->inventory.editProduct(Integer.parseInt(f.get("id")),f.getOrDefault("name",""),new BigDecimal(f.get("price")).movePointRight(2).longValueExact());
+                        case "/api/catalog"->inventory.updateCatalog(Integer.parseInt(f.get("id")),f.getOrDefault("category",""),f.getOrDefault("supplier",""),Integer.parseInt(f.get("reorderPoint")));
                         case "/api/products"->inventory.addProduct(f.getOrDefault("name",""),new BigDecimal(f.get("price")).movePointRight(2).longValueExact(),Integer.parseInt(f.get("stock")));
                         default->{json(e,404,"{\"error\":\"Unknown endpoint\"}");return;}
                     }
