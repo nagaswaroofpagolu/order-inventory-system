@@ -62,7 +62,10 @@ public class Main {
     public static void main(String[] args)throws Exception{
         int port=args.length>0?Integer.parseInt(args[0]):8003;
         boolean fileMode=args.length>1&&args[1].equals("file");
-        Path storage=Path.of("data",fileMode?"inventory.tsv":"inventory.db");
+        // A separate data directory lets integration tests use disposable databases
+        // without making that directory the working directory of a Windows process.
+        Path dataDir=Path.of(System.getenv().getOrDefault("STOCKPILOT_DATA_DIR","data")).toAbsolutePath().normalize();
+        Path storage=dataDir.resolve(fileMode?"inventory.tsv":"inventory.db");
         Files.createDirectories(storage.toAbsolutePath().getParent());
         // Multiple processes must never maintain separate in-memory snapshots for one store.
         FileChannel channel=FileChannel.open(Path.of(storage.toString()+".lock"),StandardOpenOption.CREATE,StandardOpenOption.WRITE);
