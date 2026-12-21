@@ -4,7 +4,6 @@ import http.cookiejar
 import json
 import os
 import pathlib
-import shutil
 import socket
 import sqlite3
 import subprocess
@@ -25,31 +24,60 @@ class Integration(unittest.TestCase):
     def setUpClass(cls):
         subprocess.run(["java","Compile.java"],cwd=ROOT,check=True)
     def setUp(self):
-        self.temp=tempfile.TemporaryDirectory();self.path=pathlib.Path(self.temp.name)
-        shutil.copytree(ROOT/"static",self.path/"static")
-        shutil.copy(ROOT/"sqlite_store.py",self.path)
+        self.temp=tempfile.TemporaryDirectory(prefix="stockpilot-http-")
+        self.path=pathlib.Path(self.temp.name)
+        self.process=None
+        self.addCleanup(self.cleanup_temp)
+        self.addCleanup(self.stop)
         self.port=free_port();self.base=f"http://127.0.0.1:{self.port}"
-        self.env={**os.environ,"STOCKPILOT_ADMIN_PASSWORD":"test-admin-password","STOCKPILOT_STAFF_PASSWORD":"test-staff-password","STOCKPILOT_PYTHON":sys.executable}
+        self.env={**os.environ,"STOCKPILOT_ADMIN_PASSWORD":"test-admin-password",
+                  "STOCKPILOT_STAFF_PASSWORD":"test-staff-password","STOCKPILOT_PYTHON":sys.executable,
+                  "STOCKPILOT_DATA_DIR":str(self.path/"data")}
         self.start()
     def start(self):
-        self.process=subprocess.Popen(["java","-cp",str(ROOT/"out"),"Main",str(self.port)],cwd=self.path,env=self.env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        for _ in range(80):
+        # Windows locks a process's working directory. Use the stable project root
+        # for the JVM and its SQLite helper; only the database lives in temp.
+        self.process=subprocess.Popen(["java","-cp",str(ROOT/"out"),"Main",str(self.port)],
+                                      cwd=ROOT,env=self.env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        deadline=time.monotonic()+15
+        while time.monotonic()<deadline:
+            if self.process.poll() is not None:
+                self.fail(f"Java HTTP service exited with code {self.process.returncode}.")
             try:
                 if self.call(self.client(),"session")[0]==200:return
-            except OSError:time.sleep(.05)
+            except OSError:time.sleep(.1)
         self.fail("Java HTTP service did not start.")
     def stop(self):
-        self.process.terminate()
-        try:self.process.wait(timeout=8)
-        except subprocess.TimeoutExpired:self.process.kill();self.process.wait()
-    def tearDown(self):self.stop();self.temp.cleanup()
+        process=self.process
+        if process is None:return
+        if process.poll() is None:
+            process.terminate()
+            try:process.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                process.kill();process.wait(timeout=8)
+        self.process=None
+    def cleanup_temp(self):
+        # Allow a brief Windows handle-release delay; persistent problems still
+        # fail verification instead of being silently ignored.
+        deadline=time.monotonic()+5
+        while True:
+            try:
+                self.temp.cleanup()
+                return
+            except FileNotFoundError:
+                if not self.path.exists():return
+                raise
+            except PermissionError:
+                if time.monotonic()>=deadline:raise
+                time.sleep(.2)
     def client(self):return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
     def call(self,client,path,payload=None,headers=None):
         request=urllib.request.Request(self.base+"/api/"+path,
              data=urllib.parse.urlencode(payload).encode() if payload is not None else None,headers=headers or {})
         try:
             with client.open(request,timeout=15) as r:return r.status,json.loads(r.read())
-        except urllib.error.HTTPError as e:return e.code,json.loads(e.read())
+        except urllib.error.HTTPError as e:
+            with e:return e.code,json.loads(e.read())
     def login(self,role):
         client=self.client();status,data=self.call(client,"login",{"username":role,"password":"test-"+role+"-password"})
         self.assertEqual(status,200);self.assertEqual(data["role"],role);return client
@@ -92,7 +120,7 @@ class Integration(unittest.TestCase):
         self.assertEqual(sorted(statuses),[200,400])
         self.assertEqual(self.call(admin,"state")[1]["products"][-1]["stock"],0)
     def test_lock(self):
-        p=subprocess.run(["java","-cp",str(ROOT/"out"),"Main",str(free_port())],cwd=self.path,env=self.env,capture_output=True,text=True,timeout=5)
+        p=subprocess.run(["java","-cp",str(ROOT/"out"),"Main",str(free_port())],cwd=ROOT,env=self.env,capture_output=True,text=True,encoding="utf-8",timeout=15)
         self.assertNotEqual(p.returncode,0);self.assertIn("already using this database",p.stderr)
     def test_static_files(self):
         for path in ("/","/style.css","/app.js"):
