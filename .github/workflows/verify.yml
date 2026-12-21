@@ -40,3 +40,12 @@ jobs:
           STOCKPILOT_DB_PASSWORD: ci-db-only
           STOCKPILOT_ADMIN_PASSWORD: ci-admin-only
           STOCKPILOT_STAFF_PASSWORD: ci-staff-only
+      - run: npm install --no-save --no-audit --no-fund playwright@1.56.1
+      - run: npx playwright install chromium
+      - run: node frontend/tests/smoke.mjs
+        env:
+          STOCKPILOT_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+          STOCKPILOT_DB_USER: stockpilot
+          STOCKPILOT_DB_PASSWORD: ci-db-only
+          STOCKPILOT_ADMIN_PASSWORD: ci-admin-only
+          STOCKPILOT_STAFF_PASSWORD: ci-staff-only

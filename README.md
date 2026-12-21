@@ -1,5 +1,5 @@
 # StockPilot · React + Spring Boot + MySQL migration (V4)
-Local commerce operations demo with React dashboards and Java 21 Spring Boot REST endpoints. MySQL is the actual persistence engine, accessed through Spring JDBC (JdbcTemplate); no Python database bridge. This branch is a migration candidate and requires a successful build and MySQL integration test before relying on it.
+Local commerce operations demo with React dashboards and Java 21 Spring Boot REST endpoints. MySQL is the actual persistence engine, accessed through Spring JDBC (JdbcTemplate); no Python database bridge. The first React, Maven and real MySQL CI verification passed; Windows demonstration remains pending.
 
 ## Prerequisites
 Node.js 20+, npm, Java 21 JDK, Maven 3.9+, MySQL Community Server 8.x running locally.
@@ -22,7 +22,7 @@ For other platforms set STOCKPILOT_DB_USER and STOCKPILOT_DB_PASSWORD in your pr
 - The old V3 HTML is not served by V4; the local Spring Boot application serves static-react only.
 
 ## Testing
-Five JUnit integration tests cover inventory changes, order/cancellation and rollback, last-item concurrency, HTTP role/origin enforcement, and fulfillment. They require an actual MySQL instance/test schema. No claim of passing until Maven and MySQL are run. V3 remains available in main until this migration passes verification.
+Five JUnit integration tests cover inventory changes, order/cancellation and rollback, last-item concurrency, HTTP role/origin enforcement, and fulfillment. They require an actual MySQL instance/test schema. All five passed using a real MySQL 8.4 service on GitHub Actions; V3 remains in main pending Windows verification. Browser smoke workflow added.
 
 ## Limits
 Local demo with simulated transactions, not a public commerce platform. No payments, customer accounts, supplier integrations or multi-tenant authentication. New database separate from prior SQLite data; any real data migration would need its own explicit process.
