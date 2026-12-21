@@ -1,0 +1,42 @@
+name: React, Spring Boot and MySQL verification
+on:
+  push:
+    branches: [portfolio-v4]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root-only
+          MYSQL_DATABASE: stockpilot_v4_test
+          MYSQL_USER: stockpilot
+          MYSQL_PASSWORD: ci-db-only
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="mysqladmin ping --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm install --no-audit --no-fund
+      - run: npm run build
+      - run: mvn -B verify
+        env:
+          STOCKPILOT_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+          STOCKPILOT_DB_USER: stockpilot
+          STOCKPILOT_DB_PASSWORD: ci-db-only
+          STOCKPILOT_ADMIN_PASSWORD: ci-admin-only
+          STOCKPILOT_STAFF_PASSWORD: ci-staff-only

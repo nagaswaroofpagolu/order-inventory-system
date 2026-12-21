@@ -1,63 +1,28 @@
-# StockPilot — E-Commerce Order and Inventory Management
+# StockPilot · React + Spring Boot + MySQL migration (V4)
+Local commerce operations demo with React dashboards and Java 21 Spring Boot REST endpoints. MySQL is the actual persistence engine, accessed through Spring JDBC (JdbcTemplate); no Python database bridge. This branch is a migration candidate and requires a successful build and MySQL integration test before relying on it.
 
-Java 17+ HTTP service with original responsive browser dashboard, role-based demo access, and genuine SQLite relational persistence. It is a back-office commerce operations demo rather than a real payment storefront.
+## Prerequisites
+Node.js 20+, npm, Java 21 JDK, Maven 3.9+, MySQL Community Server 8.x running locally.
+Run `create-databases.sql` in MySQL Workbench with an account allowed to create databases. Use an account with privileges on stockpilot_v4 and stockpilot_v4_test; prefer a dedicated account rather than root.
+ 
+On Windows:
+1. Run `npm install` and `npm run build`.
+2. Run `powershell -NoProfile -File verify-mysql.ps1` (prompts for local DB credentials). This builds the JAR and runs the real MySQL tests in the separate test schema.
+3. Run `run-windows.bat` and enter your local database credentials.
+4. Visit http://127.0.0.1:8003. Demo admin/staff passwords appear in the terminal.
 
-## Free local setup
-
-Install Python 3.10+ and an OpenJDK 17+ **JDK**. No Maven, JDBC driver, external database server, cloud service or paid API is required. Windows: double-click `run-windows.bat`. Or run:
-```bash
-java Compile.java
-java -cp out InventoryTest
-java -cp out Main
-```
-Open http://127.0.0.1:8003. Look at the terminal for two randomly generated demo passwords (admin and staff); they change after each restart. For a fixed local demo password, configure environment variables STOCKPILOT_ADMIN_PASSWORD and STOCKPILOT_STAFF_PASSWORD privately before launching. Never commit credentials. If `python` is not on PATH, set STOCKPILOT_PYTHON to your Python executable.
-
-The default stores products, orders and order_items in data/inventory.db; initial run seeds four products. Only one Java server may access this store. The database is retained on restart. Stop with Ctrl+C. Optional file-only mode: `java -cp out Main 8003 file`.
-
-## Features
-
-- Admin signs in and can create/edit products, restock, place orders, cancel or fulfill.
-- Staff can read catalog and place/cancel/fulfill orders; backend rejects inventory administration.
-- Session cookies HttpOnly, SameSite=Strict, expire after 30 minutes, random passwords, failed sign-in attempt limit, sign-out. App binds only to loopback; not designed for public authentication.
-- Multi-item order creation validates all quantities, reserves stock once, records historical unit prices and integer-paise totals.
-- Order cancellation restores stock once; fulfillment cannot subsequently be cancelled.
-- Product search, order status filter, dashboard metrics, CSV order export with spreadsheet formula-prefix protection.
-- Server-side validation, synchronized transaction boundary, real SQLite constraints and commit/rollback, process lock against double-start.
+For other platforms set STOCKPILOT_DB_USER and STOCKPILOT_DB_PASSWORD in your process environment; optionally STOCKPILOT_DB_URL points at your local schema. For tests also set STOCKPILOT_MYSQL_PORT (default 3306) and a temporary STOCKPILOT_STAFF_PASSWORD. Run `mvn -B verify`, then `java -jar target/stockpilot-4.0.0.jar`.
 
 ## Architecture
-Browser → Java JDK HttpServer → session/role checks → synchronized Java Inventory service → SQLite adapter → actual database.
+- React component state: catalog, pagination, checkout, dashboard, suppliers, stock ledger, CSV and order record export.
+- Spring Boot MVC controller: REST endpoints compatible with the React client.
+- Spring JDBC service: parameterized queries, transactional stock deltas, order lines, status changes and ledger activity. A database row lock serializes mutations, including concurrent last-item orders.
+- MySQL schema: products, orders, order_lines, stock_movements and portfolio_meta; foreign keys and stock constraints.
+- Session-only custom local authentication: PBKDF2 salted credentials, random session cookies, admin/staff role checks, rate limiting and local-only host/origin guard. This is **not** Spring Security.
+- The old V3 HTML is not served by V4; the local Spring Boot application serves static-react only.
 
-To avoid an untested external JDBC driver in this environment, the Java service invokes a compact Python 3 standard-library sqlite3 process using ProcessBuilder without shell interpolation. Java owns business logic. Data is transferred via a temporary encoded snapshot, persisted in a SQLite transaction, then the Java service publishes the new state. The database uses actual products, orders, order_items and meta tables, foreign keys and constraints.
+## Testing
+Five JUnit integration tests cover inventory changes, order/cancellation and rollback, last-item concurrency, HTTP role/origin enforcement, and fulfillment. They require an actual MySQL instance/test schema. No claim of passing until Maven and MySQL are run. V3 remains available in main until this migration passes verification.
 
-The simple snapshot approach commits all rows and fits small single-instance applications. It is not designed for multi-server scale. Use database-level row/conditional updates and a conventional JDBC/Spring Boot service for a larger implementation.
-
-## API
-
-- GET /api/session (role or null); POST /api/login (username/password); POST /api/logout
-- GET /api/state
-- POST /api/orders (product ID and quantity fields)
-- POST /api/status (id, status)
-- POST /api/products (name, price in rupees, stock; admin)
-- POST /api/edit (id, name, price in rupees; admin)
-- POST /api/restock (id, qty; admin)
-
-URL-encoded request bodies, JSON responses. Credentials are never included in source, storage or exported CSV.
-
-## Verification
-```bash
-java Compile.java
-java -cp out InventoryTest
-java -cp out InventoryTest file
-python -m unittest discover -s tests -v
-```
-Java harness covers price, stock, rollback on invalid cart, cancellation, concurrency, reload, restock, edit/historical price, fulfillment. Python HTTP integration tests launch real Java + SQLite and exercise authorization, cross-origin rejection, database persistence and integrity, concurrent last-unit orders, process lock and static assets.
-
-## Limitations
-Single local workspace; no actual payments, shipping integration, customer account store, production identity provider, public hosting, JWT or Spring Boot. Role credentials are session-demo accounts, not permanent user profiles. The tested default SQLite bridge is intentionally dependency-free, not JDBC. For production add HTTPS, real identity, audit events, migrations, database-level concurrency and incremental relational updates.
-
-## Verification status
-
-Core unit and API integration suites passed in the development environment. Run the documented tests and verify the UI on your own machine before presenting the project. The portfolio was developed with AI assistance; this repository documents the implemented scope rather than claiming production certification.
-
-## Version 3 — Commerce Operations
-New views: overview, searchable/paginated catalog, orders, supplier groups and admin-only stock movements. Editable metadata includes category, supplier and reorder point. SQLite creates an additional stock_movements table; all deltas are written within the same transaction as the inventory snapshot. Existing databases receive default metadata via schema migration; historical events are not reconstructed. The ledger is SQLite-mode only. Export order records and CSV files; no real payments, invoices, customer authentication or supplier integrations.
+## Limits
+Local demo with simulated transactions, not a public commerce platform. No payments, customer accounts, supplier integrations or multi-tenant authentication. New database separate from prior SQLite data; any real data migration would need its own explicit process.

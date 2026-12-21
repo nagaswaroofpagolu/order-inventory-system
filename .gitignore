@@ -6,3 +6,9 @@ data/
 *.db-wal
 *.db-shm
 *.class
+
+node_modules/
+static-react/
+target/
+.env
+*.log
