@@ -1,0 +1,100 @@
+"""Integration tests: real Java HTTP process + SQLite, no live services."""
+import concurrent.futures
+import http.cookiejar
+import json
+import os
+import pathlib
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import urllib.error
+import urllib.parse
+import unittest
+
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+def free_port():
+    with socket.socket() as s:s.bind(("127.0.0.1",0));return s.getsockname()[1]
+
+class Integration(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        subprocess.run(["java","Compile.java"],cwd=ROOT,check=True)
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.path=pathlib.Path(self.temp.name)
+        shutil.copytree(ROOT/"static",self.path/"static")
+        shutil.copy(ROOT/"sqlite_store.py",self.path)
+        self.port=free_port();self.base=f"http://127.0.0.1:{self.port}"
+        self.env={**os.environ,"STOCKPILOT_ADMIN_PASSWORD":"test-admin-password","STOCKPILOT_STAFF_PASSWORD":"test-staff-password","STOCKPILOT_PYTHON":sys.executable}
+        self.start()
+    def start(self):
+        self.process=subprocess.Popen(["java","-cp",str(ROOT/"out"),"Main",str(self.port)],cwd=self.path,env=self.env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        for _ in range(80):
+            try:
+                if self.call(self.client(),"session")[0]==200:return
+            except OSError:time.sleep(.05)
+        self.fail("Java HTTP service did not start.")
+    def stop(self):
+        self.process.terminate()
+        try:self.process.wait(timeout=8)
+        except subprocess.TimeoutExpired:self.process.kill();self.process.wait()
+    def tearDown(self):self.stop();self.temp.cleanup()
+    def client(self):return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    def call(self,client,path,payload=None,headers=None):
+        request=urllib.request.Request(self.base+"/api/"+path,
+             data=urllib.parse.urlencode(payload).encode() if payload is not None else None,headers=headers or {})
+        try:
+            with client.open(request,timeout=15) as r:return r.status,json.loads(r.read())
+        except urllib.error.HTTPError as e:return e.code,json.loads(e.read())
+    def login(self,role):
+        client=self.client();status,data=self.call(client,"login",{"username":role,"password":"test-"+role+"-password"})
+        self.assertEqual(status,200);self.assertEqual(data["role"],role);return client
+    def test_sessions_and_roles(self):
+        noauth=self.client()
+        self.assertEqual(self.call(noauth,"state")[0],401)
+        self.assertEqual(self.call(noauth,"login",{"username":"admin","password":"wrong"})[0],401)
+        staff=self.login("staff")
+        self.assertEqual(self.call(staff,"restock",{"id":1,"qty":1})[0],403)
+        self.assertEqual(self.call(staff,"products",{"name":"test","price":10,"stock":1})[0],403)
+        self.assertEqual(self.call(staff,"orders",{"1":1})[0],200)
+        self.assertEqual(self.call(staff,"logout",{})[0],200)
+        self.assertEqual(self.call(staff,"state")[0],401)
+    def test_admin_order_lifecycle_and_sql(self):
+        c=self.login("admin")
+        status,d=self.call(c,"products",{"name":"Notebook ✨","price":"12.50","stock":"2"});self.assertEqual(status,200);pid=d["products"][-1]["id"]
+        self.assertEqual(self.call(c,"products",{"name":"negative","price":"-1","stock":"1"})[0],400)
+        self.assertEqual(self.call(c,"restock",{"id":pid,"qty":3})[0],200)
+        self.assertEqual(self.call(c,"edit",{"id":pid,"name":"Notebook updated","price":"15.00"})[0],200)
+        status,d=self.call(c,"orders",{str(pid):2});self.assertEqual(status,200)
+        order=d["orders"][0];self.assertEqual(order["totalPaise"],3000)
+        self.assertEqual(self.call(c,"orders",{str(pid):999})[0],400)
+        status,d=self.call(c,"status",{"id":order["id"],"status":"CANCELLED"});self.assertEqual(status,200);self.assertEqual(d["products"][-1]["stock"],5)
+        self.assertEqual(self.call(c,"status",{"id":order["id"],"status":"CANCELLED"})[0],400)
+        db=sqlite3.connect(self.path/"data/inventory.db")
+        try:
+            self.assertEqual(db.execute("SELECT stock FROM products WHERE id=?",(pid,)).fetchone()[0],5)
+            self.assertEqual(db.execute("SELECT status FROM orders").fetchone()[0],"CANCELLED")
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0],"ok")
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(),[])
+        finally:db.close()
+        self.stop();self.start();c=self.login("admin");status,d=self.call(c,"state");self.assertEqual(status,200);self.assertEqual(d["orders"][0]["status"],"CANCELLED")
+    def test_concurrent_last_item_and_origin(self):
+        admin=self.login("admin")
+        self.assertEqual(self.call(admin,"restock",{"id":1,"qty":1},{"Origin":"https://foreign.example"})[0],403)
+        status,d=self.call(admin,"products",{"name":"Last item","price":10,"stock":1});self.assertEqual(status,200);pid=d["products"][-1]["id"]
+        clients=[self.login("staff"),self.login("staff")]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            statuses=list(pool.map(lambda client:self.call(client,"orders",{str(pid):1})[0],clients))
+        self.assertEqual(sorted(statuses),[200,400])
+        self.assertEqual(self.call(admin,"state")[1]["products"][-1]["stock"],0)
+    def test_lock(self):
+        p=subprocess.run(["java","-cp",str(ROOT/"out"),"Main",str(free_port())],cwd=self.path,env=self.env,capture_output=True,text=True,timeout=5)
+        self.assertNotEqual(p.returncode,0);self.assertIn("already using this database",p.stderr)
+    def test_static_files(self):
+        for path in ("/","/style.css","/app.js"):
+            with urllib.request.urlopen(self.base+path,timeout=5) as r:self.assertEqual(r.status,200)
+if __name__=="__main__":unittest.main()
